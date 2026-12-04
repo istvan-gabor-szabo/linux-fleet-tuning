@@ -1,0 +1,37 @@
+---
+linux_baseline_packages:
+  - chrony
+  - ethtool
+  - numactl
+  - sysstat
+  - jq
+  - curl
+  - socat
+  - unattended-upgrades
+
+# Packages that must only change in a planned rollout. They are held in dpkg
+# and blacklisted for unattended-upgrades, so a nightly upgrade cannot swap
+# the load balancer or storage daemon version underneath production traffic.
+linux_baseline_held_packages: []
+
+# Network and file limits for hosts that terminate many connections or move
+# 10G+ of traffic (load balancers, storage gateways, proxies).
+linux_baseline_sysctl:
+  net.core.somaxconn: 65535
+  net.core.netdev_max_backlog: 250000
+  net.core.rmem_max: 268435456
+  net.core.wmem_max: 268435456
+  net.ipv4.tcp_rmem: "4096 87380 134217728"
+  net.ipv4.tcp_wmem: "4096 65536 134217728"
+  net.ipv4.tcp_max_syn_backlog: 65535
+  net.ipv4.ip_local_port_range: "1024 65535"
+  net.ipv4.tcp_tw_reuse: 1
+  net.ipv4.tcp_fin_timeout: 15
+  net.ipv4.tcp_mtu_probing: 1
+  vm.swappiness: 1
+
+# "bbr" needs the tcp_bbr module; leave empty to keep the kernel default.
+linux_baseline_tcp_congestion_control: ""
+
+linux_baseline_nofile_limit: 1048576
+linux_baseline_journald_max_use: 2G

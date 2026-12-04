@@ -1,0 +1,15 @@
+[Unit]
+Description=Pin %i interrupt queues to NIC-local CPUs
+After=network-pre.target sys-subsystem-net-devices-%i.device
+Wants=sys-subsystem-net-devices-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/default/nic-tuning-%i
+ExecStartPre=-/bin/sh -c '[ -n "$RX_RING" ] && ethtool -G %i rx "$RX_RING" tx "$TX_RING" || true'
+ExecStartPre=-/bin/sh -c '[ -n "$COMBINED_CHANNELS" ] && ethtool -L %i combined "$COMBINED_CHANNELS" || true'
+ExecStart=/usr/local/sbin/nic-irq-balance %i --exclude-cpus "{{ nic_tuning_exclude_cpus }}"
+
+[Install]
+WantedBy=multi-user.target

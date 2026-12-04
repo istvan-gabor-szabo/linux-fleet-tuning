@@ -1,0 +1,19 @@
+---
+# Example: S3 load balancers in front of Ceph RGW.
+#   ansible-playbook -i inventories/example.ini playbooks/s3-loadbalancers.yml
+- name: S3 load balancers
+  hosts: s3_lb
+  become: true
+  serial: 1
+  vars:
+    linux_baseline_held_packages: [haproxy]
+    linux_baseline_tcp_congestion_control: bbr
+    nic_tuning_interfaces: [ens1f0]
+    nic_tuning_exclude_cpus: "0-1"
+    nic_tuning_ethtool:
+      ens1f0: { rx_ring: 4096, combined_channels: 16 }
+    haproxy_s3_backends: "{{ groups['rgw'] | map('extract', hostvars) | map(attribute='rgw_backend') | list }}"
+  roles:
+    - haproxy_s3
+    - linux_baseline
+    - nic_tuning

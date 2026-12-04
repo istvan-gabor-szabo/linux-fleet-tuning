@@ -1,0 +1,88 @@
+---
+- name: Install baseline packages
+  ansible.builtin.apt:
+    name: "{{ linux_baseline_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Hold packages that only change in planned rollouts
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: "{{ linux_baseline_held_packages }}"
+
+- name: Keep held packages out of unattended-upgrades
+  ansible.builtin.template:
+    src: 51unattended-upgrades-blacklist.j2
+    dest: /etc/apt/apt.conf.d/51unattended-upgrades-blacklist
+    mode: "0644"
+
+# Containers expose only network-namespaced keys, and some of those read-only.
+# Settings the host does not let us write are still written to the file.
+- name: Find which kernel settings this host exposes
+  ansible.builtin.stat:
+    path: /proc/sys/{{ item.key | replace('.', '/') }}
+  loop: "{{ linux_baseline_sysctl | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: linux_baseline_sysctl_paths
+
+- name: Apply kernel network and memory settings
+  ansible.posix.sysctl:
+    name: "{{ item.item.key }}"
+    value: "{{ item.item.value }}"
+    sysctl_file: /etc/sysctl.d/60-fleet-baseline.conf
+    sysctl_set: "{{ item.stat.exists and item.stat.wusr }}"
+    reload: false
+  loop: "{{ linux_baseline_sysctl_paths.results }}"
+  loop_control:
+    label: "{{ item.item.key }}{{ '' if (item.stat.exists and item.stat.wusr) else ' (file only, not writable here)' }}"
+
+- name: Set TCP congestion control
+  when: linux_baseline_tcp_congestion_control | length > 0
+  block:
+    - name: Load the congestion control module at boot
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/tcp_{{ linux_baseline_tcp_congestion_control }}.conf
+        content: "tcp_{{ linux_baseline_tcp_congestion_control }}\n"
+        mode: "0644"
+
+    - name: Select congestion control and fq qdisc
+      ansible.posix.sysctl:
+        name: "{{ item.key }}"
+        value: "{{ item.value }}"
+        sysctl_file: /etc/sysctl.d/61-fleet-congestion.conf
+        sysctl_set: true
+      loop:
+        - { key: net.core.default_qdisc, value: fq }
+        - { key: net.ipv4.tcp_congestion_control, value: "{{ linux_baseline_tcp_congestion_control }}" }
+
+- name: Raise the open files limit
+  ansible.builtin.copy:
+    dest: /etc/security/limits.d/60-fleet-nofile.conf
+    content: |
+      *    soft nofile {{ linux_baseline_nofile_limit }}
+      *    hard nofile {{ linux_baseline_nofile_limit }}
+    mode: "0644"
+
+- name: Create the journald drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
+
+- name: Cap journald disk use
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/60-fleet.conf
+    content: |
+      [Journal]
+      SystemMaxUse={{ linux_baseline_journald_max_use }}
+    mode: "0644"
+  notify: Restart journald
+
+- name: Keep time in sync
+  ansible.builtin.service:
+    name: chrony
+    state: started
+    enabled: true

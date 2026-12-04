@@ -1,0 +1,19 @@
+---
+- name: Prepare two fake S3 gateways
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Run two HTTP servers that answer 200 on / like an S3 gateway
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/fake-gw@.service
+        content: |
+          [Service]
+          ExecStart=/usr/bin/python3 -m http.server %i --bind 127.0.0.1 --directory /tmp
+        mode: "0644"
+
+    - name: Start the fake gateways
+      ansible.builtin.systemd_service:
+        name: fake-gw@{{ item }}
+        state: started
+        daemon_reload: true
+      loop: [9001, 9002]

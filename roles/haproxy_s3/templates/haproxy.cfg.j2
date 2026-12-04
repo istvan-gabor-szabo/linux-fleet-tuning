@@ -1,0 +1,52 @@
+# Managed by Ansible (haproxy_s3)
+global
+    log /dev/log local0
+    maxconn {{ haproxy_s3_maxconn }}
+    nbthread {{ haproxy_s3_nbthread }}
+    stats socket /run/haproxy/admin.sock mode 660 level admin
+    user haproxy
+    group haproxy
+
+defaults
+    mode http
+    log global
+    option httplog
+    option dontlognull
+    option forwardfor
+    option http-keep-alive
+    timeout connect 5s
+    timeout client {{ haproxy_s3_timeout_client }}
+    timeout server {{ haproxy_s3_timeout_server }}
+    timeout http-request 30s
+    retries 2
+    option redispatch
+
+frontend metrics
+    bind {{ haproxy_s3_metrics_bind }}
+    http-request use-service prometheus-exporter if { path /metrics }
+    http-request return status 200 content-type text/plain string "ok\n" if { path /healthz }
+
+frontend s3
+    bind {{ haproxy_s3_bind }}
+    maxconn {{ haproxy_s3_maxconn }}
+
+    stick-table type ipv6 size 1m expire 60s store http_req_rate(10s)
+{% if haproxy_s3_rate_limit_allowlist %}
+    acl rate_exempt src {{ haproxy_s3_rate_limit_allowlist | join(' ') }}
+    http-request track-sc0 src unless rate_exempt
+{% else %}
+    http-request track-sc0 src
+{% endif %}
+    http-request deny deny_status 429 if { sc_http_req_rate(0) gt {{ haproxy_s3_rate_limit }} }
+
+    default_backend s3_gateways
+
+backend s3_gateways
+    balance leastconn
+    option httpchk
+    http-check send meth GET uri {{ haproxy_s3_health_path }}
+    http-check expect status 200
+    default-server inter 2s fall 3 rise 2 maxconn 10000
+{% for b in haproxy_s3_backends %}
+    server {{ b.name }} {{ b.address }}:{{ b.port | default(80) }} check
+{% endfor %}

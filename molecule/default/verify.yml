@@ -1,0 +1,95 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: HAProxy config is valid
+      ansible.builtin.command: haproxy -c -f /etc/haproxy/haproxy.cfg
+      changed_when: false
+
+    - name: Both gateways are up behind HAProxy
+      ansible.builtin.shell: |
+        set -o pipefail
+        echo "show servers state s3_gateways" | socat stdio /run/haproxy/admin.sock | awk 'NR>2 {print $4, $6}'
+      args:
+        executable: /bin/bash
+      register: servers
+      changed_when: false
+      until: servers.stdout_lines | select('search', ' 2$') | list | length == 2
+      retries: 10
+      delay: 2
+
+    - name: Requests are balanced and answered
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/
+        status_code: 200
+
+    - name: Burst from one client
+      ansible.builtin.shell: |
+        set -o pipefail
+        for i in $(seq 1 60); do curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/; done | sort | uniq -c
+      args:
+        executable: /bin/bash
+      register: burst
+      changed_when: false
+
+    - name: Rate limit answers 429 past the threshold
+      ansible.builtin.assert:
+        that:
+          - burst.stdout is search('429')
+          - burst.stdout is search('200')
+
+    - name: Prometheus endpoint serves HAProxy metrics
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8405/metrics
+        return_content: true
+      register: metrics
+      failed_when: "'haproxy_backend_status' not in metrics.content"
+
+    - name: HAProxy is held and blacklisted for unattended-upgrades
+      ansible.builtin.shell: |
+        set -o pipefail
+        dpkg --get-selections haproxy | awk '{print $2}'
+        grep -c '"haproxy";' /etc/apt/apt.conf.d/51unattended-upgrades-blacklist
+      args:
+        executable: /bin/bash
+      register: hold
+      changed_when: false
+      failed_when: hold.stdout_lines != ['hold', '1']
+
+    - name: Network settings are applied
+      ansible.builtin.command: sysctl -n net.core.somaxconn
+      register: somaxconn
+      changed_when: false
+      failed_when: somaxconn.stdout != '65535'
+
+    - name: Build a fake two-socket host for the IRQ tool
+      ansible.builtin.shell: |
+        set -e
+        r=/tmp/fakeroot; rm -rf $r
+        mkdir -p $r/sys/class/net/ens1f0/device $r/sys/devices/system/cpu $r/proc \
+          $r/sys/devices/system/node/node0 $r/sys/devices/system/node/node1
+        echo 1 > $r/sys/class/net/ens1f0/device/numa_node
+        echo 0-3 > $r/sys/devices/system/node/node0/cpulist
+        echo 4-7 > $r/sys/devices/system/node/node1/cpulist
+        echo 0-7 > $r/sys/devices/system/cpu/online
+        {
+          echo '  CPU0 CPU1'
+          echo ' 24: 0 0 PCI-MSI ens1f0-TxRx-0'
+          echo ' 25: 0 0 PCI-MSI ens1f0-TxRx-1'
+        } > $r/proc/interrupts
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: IRQ tool plans queues onto the NIC's NUMA node
+      ansible.builtin.command: /usr/local/sbin/nic-irq-balance ens1f0 --root /tmp/fakeroot --dry-run
+      register: plan
+      changed_when: false
+      failed_when: "(plan.stdout | from_json).assignments != {'24': 4, '25': 5}"
+
+    - name: Pinning unit is installed
+      ansible.builtin.stat:
+        path: /etc/systemd/system/nic-irq-balance@.service
+      register: unit
+      failed_when: not unit.stat.exists

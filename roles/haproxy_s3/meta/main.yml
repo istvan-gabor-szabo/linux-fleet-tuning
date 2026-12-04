@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: haproxy_s3
+  author: Istvan Gabor Szabo
+  description: HAProxy in front of S3 gateways with health checks, per-client rate limiting and a Prometheus endpoint
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions: [jammy, noble]
+dependencies: []

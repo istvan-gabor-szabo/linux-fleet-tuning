@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: nic_tuning
+  author: Istvan Gabor Szabo
+  description: Pin NIC interrupt queues to NIC-local CPUs and apply ethtool ring/channel settings at boot
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions: [jammy, noble]
+dependencies: []

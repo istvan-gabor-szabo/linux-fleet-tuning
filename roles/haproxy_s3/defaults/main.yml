@@ -1,0 +1,19 @@
+---
+haproxy_s3_bind: "*:80"
+haproxy_s3_metrics_bind: "127.0.0.1:8405"
+
+# S3 gateways (Ceph RGW, MinIO, SeaweedFS, ...). Each entry: name, address, port.
+haproxy_s3_backends: []
+
+# Path the gateways answer 200 on without credentials. Ceph RGW returns 200 on "/".
+haproxy_s3_health_path: /
+
+# Requests per client IP per 10 s before HAProxy answers 429.
+# One client listing or deleting millions of keys can starve everyone else.
+haproxy_s3_rate_limit: 2000
+haproxy_s3_rate_limit_allowlist: []
+
+haproxy_s3_maxconn: 100000
+haproxy_s3_nbthread: "{{ ansible_facts['processor_vcpus'] | default(4) }}"
+haproxy_s3_timeout_client: 300s
+haproxy_s3_timeout_server: 300s

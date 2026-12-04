@@ -1,0 +1,6 @@
+// Managed by Ansible (linux_baseline). Held packages change only in planned rollouts.
+Unattended-Upgrade::Package-Blacklist {
+{% for pkg in linux_baseline_held_packages %}
+    "{{ pkg }}";
+{% endfor %}
+};

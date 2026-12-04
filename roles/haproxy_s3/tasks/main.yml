@@ -1,0 +1,26 @@
+---
+- name: Require at least one backend
+  ansible.builtin.assert:
+    that: haproxy_s3_backends | length > 0
+    fail_msg: Set haproxy_s3_backends to the S3 gateways HAProxy should balance.
+
+- name: Install HAProxy
+  ansible.builtin.apt:
+    name: haproxy
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Write the HAProxy configuration (validated before it replaces the old one)
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/haproxy.cfg
+    mode: "0644"
+    validate: haproxy -c -f %s
+  notify: Reload haproxy
+
+- name: Run HAProxy
+  ansible.builtin.service:
+    name: haproxy
+    state: started
+    enabled: true

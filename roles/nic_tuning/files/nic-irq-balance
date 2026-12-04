@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Pin a NIC's interrupt queues to the CPUs on the NIC's own NUMA node.
+
+On busy load balancers and storage gateways, irqbalance tends to stack the
+queues of a 25/100G NIC onto a few cores, or onto the wrong socket. Those
+cores saturate in softirq and the box drops packets while the rest of the
+CPUs sit idle. This spreads the queues round-robin over the NIC-local CPUs.
+
+--root lets the script run against a copy of /proc and /sys for testing.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Plan:
+    iface: str
+    numa_node: int
+    cpus: list[int]
+    assignments: dict[int, int]
+
+
+def parse_cpulist(text: str) -> list[int]:
+    """Parse a kernel cpulist such as "0-3,8,10-11"."""
+    cpus: list[int] = []
+    for part in text.strip().split(","):
+        if not part:
+            continue
+        if "-" in part:
+            lo, hi = part.split("-", 1)
+            cpus.extend(range(int(lo), int(hi) + 1))
+        else:
+            cpus.append(int(part))
+    return sorted(set(cpus))
+
+
+def nic_irqs(interrupts: str, iface: str, pci_addr: str | None) -> list[int]:
+    """Return IRQ numbers whose action names belong to the interface.
+
+    Drivers name queues differently: "eth0-TxRx-3" (ixgbe, i40e, ice),
+    "mlx5_comp7@pci:0000:3b:00.0" (mlx5), "eth0-rx-1" (bnxt). The PCI
+    address match covers drivers that do not use the interface name.
+    """
+    irqs: list[int] = []
+    name_re = re.compile(rf"(^|[\s-]){re.escape(iface)}([-@\s]|$)")
+    for line in interrupts.splitlines()[1:]:
+        head, _, rest = line.partition(":")
+        if not head.strip().isdigit():
+            continue
+        actions = rest.split()[-1] if rest.split() else ""
+        if name_re.search(rest) or (pci_addr and pci_addr in actions):
+            irqs.append(int(head))
+    return irqs
+
+
+def build_plan(root: Path, iface: str, exclude: set[int]) -> Plan:
+    dev = root / "sys/class/net" / iface / "device"
+    numa = int((dev / "numa_node").read_text().strip()) if (dev / "numa_node").exists() else -1
+    if numa < 0:
+        cpus = parse_cpulist((root / "sys/devices/system/cpu/online").read_text())
+        numa = 0
+    else:
+        cpus = parse_cpulist((root / f"sys/devices/system/node/node{numa}/cpulist").read_text())
+    cpus = [c for c in cpus if c not in exclude]
+    if not cpus:
+        raise SystemExit(f"{iface}: no CPUs left on NUMA node {numa} after exclusions")
+
+    pci_addr = None
+    if dev.is_symlink():
+        pci_addr = os.path.basename(os.readlink(dev))
+    elif (dev / "uevent").exists():
+        m = re.search(r"PCI_SLOT_NAME=(\S+)", (dev / "uevent").read_text())
+        pci_addr = m.group(1) if m else None
+
+    irqs = nic_irqs((root / "proc/interrupts").read_text(), iface, pci_addr)
+    if not irqs:
+        raise SystemExit(f"{iface}: no interrupts found in /proc/interrupts")
+    return Plan(iface, numa, cpus, {irq: cpus[i % len(cpus)] for i, irq in enumerate(sorted(irqs))})
+
+
+def apply(root: Path, plan: Plan) -> None:
+    for irq, cpu in plan.assignments.items():
+        (root / f"proc/irq/{irq}/smp_affinity_list").write_text(f"{cpu}\n")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("iface")
+    ap.add_argument("--exclude-cpus", default="", help="cpulist to keep free, e.g. 0-1")
+    ap.add_argument("--root", default="/", help="filesystem root (for tests)")
+    ap.add_argument("--dry-run", action="store_true", help="print the plan as JSON and change nothing")
+    args = ap.parse_args(argv)
+
+    root = Path(args.root)
+    plan = build_plan(root, args.iface, set(parse_cpulist(args.exclude_cpus)))
+    if args.dry_run:
+        json.dump({"iface": plan.iface, "numa_node": plan.numa_node, "cpus": plan.cpus,
+                   "assignments": {str(k): v for k, v in plan.assignments.items()}}, sys.stdout, indent=2)
+        print()
+        return 0
+    apply(root, plan)
+    print(f"{plan.iface}: pinned {len(plan.assignments)} IRQs to CPUs {plan.cpus} on NUMA node {plan.numa_node}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

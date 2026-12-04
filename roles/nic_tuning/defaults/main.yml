@@ -1,0 +1,16 @@
+---
+# Interfaces whose IRQs are pinned to NIC-local CPUs at boot.
+nic_tuning_interfaces: []
+
+# CPUs kept free of NIC interrupts (for example the cores HAProxy is bound to).
+nic_tuning_exclude_cpus: ""
+
+# irqbalance moves the IRQs back within seconds. Stop it on tuned hosts.
+nic_tuning_disable_irqbalance: true
+
+# Optional ethtool settings per interface, applied before pinning, e.g.
+#   ens1f0: { rx_ring: 4096, tx_ring: 4096, combined_channels: 16 }
+nic_tuning_ethtool: {}
+
+# Run the pinning service now. Set false when building images.
+nic_tuning_apply_now: true

@@ -1,0 +1,15 @@
+---
+- name: Converge
+  hosts: all
+  vars:
+    linux_baseline_held_packages: [haproxy]
+    haproxy_s3_bind: "127.0.0.1:8080"
+    haproxy_s3_rate_limit: 20
+    haproxy_s3_backends:
+      - { name: gw1, address: 127.0.0.1, port: 9001 }
+      - { name: gw2, address: 127.0.0.1, port: 9002 }
+    nic_tuning_interfaces: []
+  roles:
+    - role: haproxy_s3
+    - role: linux_baseline
+    - role: nic_tuning
